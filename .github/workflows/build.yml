@@ -50,6 +50,8 @@ jobs:
         run: swift --version
       # ponytail: no `swift test` here, it builds every target incl. the
       # AVFoundation-only RecmeetCoreApple. Mixer tests run in the macOS job.
+      - name: Install NSIS
+        run: choco install nsis -y --no-progress
       - name: Build app, zip and installer
         shell: cmd
         run: make-installer.bat
