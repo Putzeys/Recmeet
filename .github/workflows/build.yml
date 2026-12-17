@@ -35,26 +35,29 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows (Swift release, CLI)
+    name: Windows (Swift release, app + installer)
     runs-on: windows-latest
-    # Swift 6.0.3 has a known cyclic-ucrt module bug with VS Build Tools
-    # 17.10+. The local build on a stable MSVC version works; we keep CI
-    # informational until the toolchain catches up.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - name: Install Swift toolchain
         uses: compnerd/gha-setup-swift@main
         with:
-          branch: swift-6.0.3-release
-          tag: 6.0.3-RELEASE
+          branch: swift-6.3.2-release
+          tag: 6.3.2-RELEASE
+      - name: VS dev environment (rc.exe)
+        uses: compnerd/gha-setup-vsdevenv@main
       - name: Show toolchain
         run: swift --version
-      - name: Build CLI
-        run: swift build -c release --product recmeet
-      - name: Upload Windows CLI
+      - name: Test
+        run: swift test
+      - name: Build app, zip and installer
+        shell: cmd
+        run: make-installer.bat
+      - name: Upload Windows release files
         uses: actions/upload-artifact@v4
         with:
-          name: recmeet-windows-cli
-          path: .build/release/recmeet.exe
+          name: recmeet-windows
+          path: |
+            dist/recmeet-windows.zip
+            dist/recmeet-setup.exe
           if-no-files-found: error
