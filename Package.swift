@@ -103,5 +103,11 @@ let package = Package(
                 ),
             ]
         ),
+
+        .testTarget(
+            name: "RecmeetCoreTests",
+            dependencies: ["RecmeetCore"],
+            path: "Tests/RecmeetCoreTests"
+        ),
     ]
 )

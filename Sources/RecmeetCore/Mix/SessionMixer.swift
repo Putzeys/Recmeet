@@ -57,8 +57,11 @@ public enum SessionMixer {
         let outURL = sessionDir.appendingPathComponent(options.outputName)
         let outWriter = try SingleWAVWriter(url: outURL, sampleRate: 48000, channels: 2)
 
-        let micReader = micURLs.isEmpty ? nil : try WAVChunkReader(urls: micURLs)
-        let sysReader = sysURLs.isEmpty ? nil : try WAVChunkReader(urls: sysURLs)
+        // Each source may be at any rate (Bluetooth mic at 16/24 kHz, WASAPI
+        // loopback at 44.1 kHz…). Resample both to the 48 kHz output, or the
+        // slower one plays back sped up and high-pitched (issue #6).
+        let micReader = micURLs.isEmpty ? nil : try Resampler(WAVChunkReader(urls: micURLs), to: 48000)
+        let sysReader = sysURLs.isEmpty ? nil : try Resampler(WAVChunkReader(urls: sysURLs), to: 48000)
 
         let totalFrames = max(
             (try? micReader?.totalFrames()) ?? 0,
@@ -71,14 +74,15 @@ public enum SessionMixer {
         var processed: Int64 = 0
         var lastReportedPct: Double = -1
 
-        let micChannels = Int(micReader?.header.channels ?? 1)
-        let sysChannels = Int(sysReader?.header.channels ?? 2)
+        let micChannels = micReader?.channels ?? 1
+        let sysChannels = sysReader?.channels ?? 2
 
         // Cross-platform start-time alignment from QPC sidecars (written by
         // the Windows recorders). The recorder writes <prefix>_meta.json
         // with first_qpc_100ns; we compute how many frames to skip from the
         // stream that started earlier so frame 0 of the mix corresponds to
-        // the same wall-clock instant in both inputs.
+        // the same wall-clock instant in both inputs. Readers are already at
+        // 48 kHz, so skipping 48 kHz frames is correct whatever the source rate.
         var micSkipFrames = 0
         var sysSkipFrames = 0
         if let micQPC = readFirstQPC(in: sessionDir, prefix: "mic"),
@@ -185,6 +189,69 @@ public enum SessionMixer {
             .filter { $0.lastPathComponent.hasPrefix(prefix + "_") && $0.pathExtension.lowercased() == "wav" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
+}
+
+/// Streams frames from a `WAVChunkReader` converted to `outRate` by linear
+/// interpolation. Position is computed from an integer output counter, so
+/// there is no drift over hours-long recordings.
+/// ponytail: linear interpolation, no anti-alias filter. Fine for speech;
+/// swap for a windowed-sinc if >48 kHz sources with HF content ever matter.
+final class Resampler {
+    let reader: WAVChunkReader
+    let channels: Int
+    private let step: Double          // source frames per output frame
+    private var src: [Int16] = []     // buffered interleaved source frames
+    private var srcStart: Int64 = 0   // absolute source frame index of src[0]
+    private var outIndex: Int64 = 0
+    private var eof = false
+    private var tmp: [Int16] = []
+
+    init(_ reader: WAVChunkReader, to outRate: Double) {
+        self.reader = reader
+        self.channels = Int(reader.header.channels)
+        let inRate = Double(reader.header.sampleRate)
+        self.step = inRate > 0 ? inRate / outRate : 1
+    }
+
+    func totalFrames() throws -> Int64 {
+        Int64((Double(try reader.totalFrames()) / step).rounded())
+    }
+
+    func read(frameCount: Int, into out: inout [Int16]) throws -> Int {
+        if step == 1 { return try reader.read(frameCount: frameCount, into: &out) }
+        if out.count < frameCount * channels {
+            out = [Int16](repeating: 0, count: frameCount * channels)
+        }
+        var produced = 0
+        while produced < frameCount {
+            let pos = Double(outIndex) * step
+            let i0 = Int64(pos)
+            let buffered = srcStart + Int64(src.count / channels)
+            if i0 + 1 >= buffered && !eof {
+                // Drop consumed frames, keep i0 onward, pull more.
+                let drop = Int(min(i0, buffered) - srcStart) * channels
+                src.removeFirst(drop)
+                srcStart = min(i0, buffered)
+                let got = try reader.read(frameCount: 8192, into: &tmp)
+                if got == 0 { eof = true } else { src.append(contentsOf: tmp[0..<(got * channels)]) }
+                continue
+            }
+            if i0 >= buffered { break }
+            let a = Int(i0 - srcStart)
+            let b = min(a + 1, src.count / channels - 1)
+            let frac = Float(pos - Double(i0))
+            for c in 0..<channels {
+                let s0 = Float(src[a * channels + c])
+                let s1 = Float(src[b * channels + c])
+                out[produced * channels + c] = Int16(s0 + (s1 - s0) * frac)
+            }
+            produced += 1
+            outIndex += 1
+        }
+        return produced
+    }
+
+    func close() { reader.close() }
 }
 
 /// Single-file 16-bit PCM WAV writer (Foundation only).

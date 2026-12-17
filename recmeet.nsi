@@ -8,7 +8,7 @@
 !define HELPURL           "https://github.com/Putzeys/Recmeet"
 
 ; Version is passed in from the build script via /D:
-;   makensis /DVERSION=0.6.0 recmeet.nsi
+;   makensis /DVERSION=0.6.1 recmeet.nsi
 !ifndef VERSION
     !define VERSION "0.0.0"
 !endif
