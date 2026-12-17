@@ -31,16 +31,11 @@ if not defined MAKENSIS (
 REM Read RECMEET_CURRENT_VERSION out of AppVersion.swift to keep the
 REM installer version in lock-step with the in-app version.
 set VERSION=0.0.0
-for /f "tokens=2 delims=()" %%v in ('findstr /c:"RECMEET_CURRENT_VERSION = AppVersion" Sources\RecmeetCore\Updater\AppVersion.swift') do (
-    set VTUPLE=%%v
-)
-REM VTUPLE is now "0, 6, 0" — strip spaces, swap commas to dots
-if defined VTUPLE (
-    set VERSION=%VTUPLE: =%
-    setlocal enabledelayedexpansion
-    set VERSION=!VERSION:,=.!
-    endlocal & set VERSION=%VERSION%
-)
+for /f "tokens=2 delims=()" %%v in ('findstr /c:"RECMEET_CURRENT_VERSION = AppVersion" Sources\RecmeetCore\Updater\AppVersion.swift') do set VTUPLE=%%v
+REM VTUPLE is "0, 6, 1". One statement per line: inside a ( ) block cmd
+REM expands %VAR% before the block runs, which left VERSION at 0.0.0.
+if defined VTUPLE set VTUPLE=%VTUPLE: =%
+if defined VTUPLE set VERSION=%VTUPLE:,=.%
 
 echo === makensis /DVERSION=%VERSION% recmeet.nsi ===
 %MAKENSIS% /V2 /DVERSION=%VERSION% recmeet.nsi
